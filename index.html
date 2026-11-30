@@ -2643,7 +2643,7 @@ async function loadSalaryData() {
             const balance = prevDue + payable - collected;
             _salCalc[String(s.id)] = { s, det, prevDue, payable, base, collected, balance, inc, ded };
             T.pay += payable; T.base += base; T.got += collected; T.out += balance; T.prev += prevDue; T.inc += inc; T.ded += ded;
-            return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${money(base)}</td><td>${money(prevDue)}</td><td>${money(collected)}</td><td>${money(balance)}</td><td><div class="act-row">${actBtn('','💰','Collect salary',`openCollect('${s.id}')`)}${actBtn('','📋','Salary history',`openHistory('${s.id}')`)}</div></td></tr>`;
+            return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${money(base)}</td><td>${money(prevDue)}</td><td>${money(collected)}</td><td>${money(balance)}</td><td><div class="act-row">${actBtn('','💰','Collect salary',`openCollect('${s.id}')`)}${actBtn('','➕➖','Add income / deduction',`openAdjust('${s.id}')`)}${actBtn('','📋','Salary history',`openHistory('${s.id}')`)}</div></td></tr>`;
         }).join('') || '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No staff.</td></tr>';
         if (!T.pay && att.length && _staffCache.length) {
             const s0 = _staffCache[0];
@@ -2923,11 +2923,65 @@ function openHistory(id) {
     $('historyTableBody').innerHTML = cols.map(c => `<tr><td>${escapeHtml(String(cf(c, ['collected_date','paid_date','payment_date','date','created_at'])).slice(0, 10))}</td><td>${escapeHtml(String(cf(c, ['collected_time','paid_time','time'])).slice(0, 5))}</td><td>${money(c._amt)}</td><td>${escapeHtml(cf(c, ['paid_by','payment_mode','mode','method']))}</td><td>${escapeHtml(cf(c, ['notes','note','remarks']))}</td><td></td></tr>`).join('')
         || '<tr><td colspan="6" style="text-align:center;color:#94a3b8;">No collections this month.</td></tr>';
     const adj = _adjRows.filter(a => sameId(a.staff_id, sid) && a.salary_month === _salMonth);
-    $('historyAdjBody').innerHTML = adj.map(a => `<tr><td>${escapeHtml(a.kind || '')}</td><td>${escapeHtml(a.title || '')}</td><td>${money(a.amount)}</td><td>${escapeHtml(a.notes || '')}</td><td></td></tr>`).join('')
+    $('historyAdjBody').innerHTML = adj.map(a => `<tr><td>${escapeHtml(a.kind || '')}</td><td>${escapeHtml(a.title || '')}</td><td>${money(a.amount)}</td><td>${escapeHtml(a.notes || '')}</td><td><div class="act-row">${actBtn('edit','✏️','Edit',`openAdjust('${d.s.id}','${a.id}')`)}${actBtn('delete','🗑️','Delete',`deleteAdjustment('${a.id}')`)}</div></td></tr>`).join('')
         || '<tr><td colspan="5" style="text-align:center;color:#94a3b8;">None.</td></tr>';
     $('salaryHistoryModal').classList.add('show');
 }
 function closeSalaryHistoryModal() { $('salaryHistoryModal').classList.remove('show'); }
+
+/* ---------------- OTHER INCOME / DEDUCTION ENTRY ---------------- */
+function updateAdjustLabels() {
+    const inc = $('adjKind').value === 'income';
+    const editing = !!$('adjEditId').value;
+    $('adjModalTitle').textContent = (editing ? 'Edit ' : 'Add ') + (inc ? 'Other Income' : 'Deduction');
+    $('adjTitle').placeholder = inc ? 'e.g. Bonus, Incentive, Overtime' : 'e.g. Advance, Fine, Loan Repayment';
+}
+function openAdjust(id, adjId) {
+    const d = _salCalc[String(id)]; if (!d) { showGlobalStatus('Load the salary data first.', 'error'); return; }
+    const a = adjId ? _adjRows.find(x => String(x.id) === String(adjId)) : null;
+    $('adjEditId').value = a ? a.id : ''; $('adjStaffCode').value = staffCode(d.s); $('adjMonth').value = _salMonth;
+    $('adjKind').value = a ? a.kind : 'income'; $('adjAmount').value = a ? a.amount : '';
+    $('adjTitle').value = a ? (a.title || '') : ''; $('adjNotes').value = a ? (a.notes || '') : '';
+    $('adjModalSub').textContent = `${staffName(d.s)} · ${staffCode(d.s)} · ${monthLabel(_salMonth)}`;
+    $('adjMessage').style.display = 'none';
+    $('adjustModal').dataset.staff = String(id);
+    updateAdjustLabels();
+    $('adjustModal').classList.add('show');
+}
+function closeAdjustModal() { $('adjustModal').classList.remove('show'); }
+function adjMsg(t) { const b = $('adjMessage'); b.textContent = t; b.style.display = t ? 'block' : 'none'; b.style.background = '#fee2e2'; b.style.color = '#b91c1c'; }
+async function refreshAfterAdjustment() {
+    await loadSalaryData();
+    const h = $('salaryHistoryModal');
+    if (h.classList.contains('show') && _histId) openHistory(_histId);
+}
+async function saveAdjustment() {
+    const sId = $('adjustModal').dataset.staff, d = _salCalc[String(sId)]; if (!d) return;
+    const kind = $('adjKind').value, amount = Number($('adjAmount').value), title = $('adjTitle').value.trim(), notes = $('adjNotes').value.trim();
+    if (!(amount > 0)) { adjMsg('Enter an amount greater than 0.'); return; }
+    if (!title) { adjMsg('Enter a title.'); return; }
+    const rec = { staff_id: sidOf(d.s), salary_month: $('adjMonth').value, kind, title, amount, notes: notes || null };
+    if (_adjRows[0] && 'staff_code' in _adjRows[0]) rec.staff_code = staffCode(d.s);
+    const editId = $('adjEditId').value, btn = $('adjSaveBtn'); btn.disabled = true; adjMsg('');
+    try {
+        const { error } = editId ? await _supabase.from('salary_adjustments').update(rec).eq('id', editId)
+                                 : await _supabase.from('salary_adjustments').insert(rec);
+        if (error) {
+            const missing = error.code === '42P01' || error.code === 'PGRST205' || /does not exist|schema cache/i.test(error.message || '');
+            adjMsg('Could not save: ' + error.message + (missing ? ' - the salary_adjustments table is missing or has different columns (needs staff_id, salary_month, kind, title, amount, notes).' : ''));
+            return;
+        }
+        closeAdjustModal(); showGlobalStatus(kind === 'income' ? 'Other income saved.' : 'Deduction saved.', 'info');
+        await refreshAfterAdjustment();
+    } catch (e) { adjMsg('Could not save: ' + (e.message || e)); }
+    finally { btn.disabled = false; }
+}
+async function deleteAdjustment(adjId) {
+    if (!confirm('Delete this income / deduction entry?')) return;
+    const { error } = await _supabase.from('salary_adjustments').delete().eq('id', adjId);
+    if (error) { showGlobalStatus('Could not delete: ' + error.message, 'error'); return; }
+    showGlobalStatus('Entry deleted.', 'info'); await refreshAfterAdjustment();
+}
 
 function printSalaryStatement() {
     const d = _histId && _salCalc[_histId];
