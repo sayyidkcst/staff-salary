@@ -448,6 +448,12 @@
     .action-btn.face.enrolled { background: #dcfce7; }
     .action-btn.face:hover { background: #ede9fe; }
 
+    .ph-row{display:flex;align-items:center;gap:12px;margin-top:6px}
+    .ph-prev{width:64px;height:64px;border-radius:50%;background:#e2e8f0;display:flex;align-items:center;justify-content:center;font-size:26px;overflow:hidden;flex-shrink:0;border:2px solid #cbd5e1}
+    .ph-prev img{width:100%;height:100%;object-fit:cover}
+    .ph-btns{display:flex;flex-wrap:wrap;gap:8px}
+    .ph-btn{display:inline-block;cursor:pointer;padding:8px 12px!important;font-size:13px!important}
+    .ph-note{display:block;margin-top:6px;font-size:11.5px;color:#94a3b8}
     .enroll-cam {
         width: 100%; aspect-ratio: 4 / 3; max-height: 330px;
         background: #0f172a; border-radius: 14px; overflow: hidden;
@@ -1225,11 +1231,11 @@ Kerala, India</textarea>
                             <thead>
                                 <tr>
                                     <th>Date</th><th>Present</th><th>Absent</th>
-                                    <th>Leave</th><th>Total Hours</th><th>Total</th>
+                                    <th>Leave</th><th>Week Off</th><th>Total Hours</th><th>Total</th>
                                 </tr>
                             </thead>
                             <tbody id="monthDailyBody">
-                                <tr><td colspan="6" style="text-align:center;color:#94a3b8;">Loading…</td></tr>
+                                <tr><td colspan="7" style="text-align:center;color:#94a3b8;">Loading…</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -1375,12 +1381,14 @@ Kerala, India</textarea>
 <div class="modal-backdrop" id="faceEnrollModal">
     <div class="modal">
         <h3 id="faceEnrollTitle">Enroll Face</h3>
-        <p class="modal-sub">Captures 5 quick samples of the face for attendance. Only numeric face data is stored, not photos. <span style="color:#94a3b8;">Build: face-v7 · table staff_face_descriptors</span></p>
+        <p class="modal-sub">Captures 5 quick samples of the face for attendance. Face data is stored as numbers; a photo is saved only if the option below is ticked. <span style="color:#94a3b8;">Build: face-v7 · table staff_face_descriptors</span></p>
         <div class="enroll-cam"><video id="enrollVideo" playsinline muted autoplay></video></div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer;"><input type="checkbox" id="enrollPhotoChk" checked> Also use this camera photo as the staff picture</label>
         <div class="enroll-status" id="enrollStatus">Preparing…</div>
         <div class="enroll-progress"><div id="enrollBar"></div></div>
         <div class="modal-actions">
             <button class="btn-secondary" id="enrollRemoveBtn" style="display:none;" onclick="removeFaceData()">🗑️ Remove</button>
+            <button class="btn-secondary" id="enrollSnapBtn" onclick="snapStaffPhoto()">📷 Save as staff photo</button>
             <button class="btn-secondary" onclick="closeFaceEnroll()">Close</button>
             <button class="primary-btn" id="enrollStartBtn" onclick="startFaceCapture()" disabled>📸 Start Capture</button>
         </div>
@@ -1431,6 +1439,17 @@ Kerala, India</textarea>
             <div><label>Daily Rate (₹)</label><input id="addStaffRate" type="number" step="0.01" placeholder="e.g. 500"></div>
         </div>
 
+        <div class="form-row full">
+            <div><label>Staff photo</label>
+                <div class="ph-row"><div class="ph-prev" id="addPhotoPrev">👤</div>
+                    <div class="ph-btns">
+                        <label class="btn-secondary ph-btn">📁 Upload photo<input type="file" accept="image/*" hidden onchange="pickStaffPhoto('add',this)"></label>
+                        <button type="button" class="btn-secondary ph-btn" onclick="clearStaffPhoto('add')">🗑️ Remove</button>
+                    </div></div>
+                <span class="ph-note">Or use 🙂 Face enrollment on the staff row to take the photo with the camera.</span>
+            </div>
+        </div>
+
         <div class="modal-actions">
             <button class="btn-secondary" onclick="closeAddModal()">Cancel</button>
             <button class="primary-btn" onclick="saveNewStaff()" id="addStaffSaveBtn">➕ Add Staff</button>
@@ -1461,6 +1480,17 @@ Kerala, India</textarea>
         </div>
         <div class="form-row full">
             <div><label>New rate applies from (earlier entries keep their old rate)</label><input id="editStaffRateFrom" type="date"></div>
+        </div>
+
+        <div class="form-row full">
+            <div><label>Staff photo</label>
+                <div class="ph-row"><div class="ph-prev" id="editPhotoPrev">👤</div>
+                    <div class="ph-btns">
+                        <label class="btn-secondary ph-btn">📁 Upload photo<input type="file" accept="image/*" hidden onchange="pickStaffPhoto('edit',this)"></label>
+                        <button type="button" class="btn-secondary ph-btn" onclick="clearStaffPhoto('edit')">🗑️ Remove</button>
+                    </div></div>
+                <span class="ph-note">Or use 🙂 Face enrollment on the staff row to take the photo with the camera.</span>
+            </div>
         </div>
 
         <div class="modal-actions">
@@ -2336,7 +2366,7 @@ async function loadStaff() {
             const exp = calculateExperience(joined);
             return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td>
               <td>${escapeHtml(sf(s, 'role'))}</td><td>${escapeHtml(sf(s, 'dept'))}</td><td>${escapeHtml(joined)}</td>
-              <td>${exp ? escapeHtml(formatExperience(exp)) : '—'}</td><td>${formatCurrency(rateOf(s))}</td><td><div class="act-row">${actBtn('print','🖨️','Print staff profile',`printStaffProfile('${s.id}')`)}${actBtn('face' + (_faceIds.has(String(sidOf(s))) ? ' enrolled' : ''),'🙂','Face enrollment',`openFaceEnroll('${s.id}')`)}${actBtn('edit','✏️','Edit',`openEditStaff('${s.id}')`)}${actBtn('delete','🗑️','Delete',`openDeleteStaff('${s.id}')`)}</div></td></tr>`;
+              <td>${exp ? escapeHtml(formatExperience(exp)) : '—'}</td><td>${formatCurrency(rateOf(s))}</td><td><div class="act-row">${actBtn('','🪪','View / print ID card',`printStaffIdCard('${s.id}')`)}${actBtn('print','🖨️','Print staff profile',`printStaffProfile('${s.id}')`)}${actBtn('face' + (_faceIds.has(String(sidOf(s))) ? ' enrolled' : ''),'🙂','Face enrollment',`openFaceEnroll('${s.id}')`)}${actBtn('edit','✏️','Edit',`openEditStaff('${s.id}')`)}${actBtn('delete','🗑️','Delete',`openDeleteStaff('${s.id}')`)}</div></td></tr>`;
         }).join('') || '<tr><td colspan="8" style="text-align:center;color:#94a3b8;">No staff yet.</td></tr>';
     } catch (e) {
         body.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#dc2626;">Could not load staff: ' + escapeHtml(e.message) + '</td></tr>';
@@ -2432,6 +2462,7 @@ async function loadAttendance() {
         dayBody.innerHTML = msg; dashBody.innerHTML = msg;
     }
 }
+const dashZero = n => Number(n) ? n : '-';
 function renderAttendanceMonth(rows) {
     const m = $('attendanceMonth').value;
     if (!m) return;
@@ -2444,17 +2475,17 @@ function renderAttendanceMonth(rows) {
             c.hrs += attHours(r) || 0;
         });
         tp += c.present; ta += c.absent; th += c.hrs;
-        return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${c.present}</td><td>${c.absent}</td><td>${c.leave}</td><td>${c.week_off}</td><td>${formatHours(c.hrs)}</td><td>${c.n}</td><td><div class="act-row">${actBtn('','🔍','Monthly detail',`openStaffDetail('${s.id}')`)}</div></td></tr>`;
+        return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${dashZero(c.present)}</td><td>${dashZero(c.absent)}</td><td>${dashZero(c.leave)}</td><td>${dashZero(c.week_off)}</td><td>${formatHours(c.hrs)}</td><td>${dashZero(c.n)}</td><td><div class="act-row">${actBtn('','🔍','Monthly detail',`openStaffDetail('${s.id}')`)}</div></td></tr>`;
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:#94a3b8;">No staff.</td></tr>';
     mr.forEach(r => {
-        const d = days[r._date] = days[r._date] || { p:0, a:0, l:0, h:0, n:0 }, k = normalizeStatus(r.status);
+        const d = days[r._date] = days[r._date] || { p:0, a:0, l:0, w:0, h:0, n:0 }, k = normalizeStatus(r.status);
         d.n++; d.h += attHours(r) || 0;
-        if (k === 'present') d.p++; else if (k === 'absent') d.a++; else if (k === 'leave') d.l++;
+        if (k === 'present') d.p++; else if (k === 'absent') d.a++; else if (k === 'leave') d.l++; else if (k === 'week_off') d.w++;
     });
     $('monthTotalPresent').textContent = tp; $('monthTotalAbsent').textContent = ta; $('monthTotalHours').textContent = formatHours(th);
     $('monthDailyBody').innerHTML = Object.keys(days).sort().map(k => { const d = days[k];
-        return `<tr><td>${k}</td><td>${d.p}</td><td>${d.a}</td><td>${d.l}</td><td>${formatHours(d.h)}</td><td>${d.n}</td></tr>`; }).join('')
-        || '<tr><td colspan="6" style="text-align:center;color:#94a3b8;">No records this month.</td></tr>';
+        return `<tr><td>${k}</td><td>${dashZero(d.p)}</td><td>${dashZero(d.a)}</td><td>${dashZero(d.l)}</td><td>${dashZero(d.w)}</td><td>${formatHours(d.h)}</td><td>${d.n}</td></tr>`; }).join('')
+        || '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No records this month.</td></tr>';
 }
 function switchAttendanceView(v) {
     _attView = v;
@@ -2824,7 +2855,47 @@ const staffErr = (what, e) => 'Could not ' + what + ': ' + (e.message || e) + (/
 async function addRateHistory(staffId, rate, from) {
     try { await _supabase.from('staff_rate_history').insert({ staff_id: staffId, daily_rate: rate, effective_from: from }); _rateHistoryCache = null; } catch (e) {}
 }
-function addStaff() { ['Code','Name','Role','Dept','Joined','Rate'].forEach(k => $('addStaff' + k).value = ''); $('addStaffJoined').value = new Date().toISOString().slice(0, 10); $('addStaffModal').classList.add('show'); }
+/* ---------------- STAFF PHOTO (upload or camera) ---------------- */
+const PHOTO_KEYS = ['photo','photo_url','image','image_url','avatar','avatar_url','picture','profile_photo','profile_image'];
+const photoOf = s => { const k = pickKey(PHOTO_KEYS, Object.keys(s)); return k && s[k] ? String(s[k]) : ''; };
+const _photoDraft = { add: null, edit: null };   // null = unchanged, '' = removed, otherwise a data URL
+function setPhotoPrev(prefix, url) {
+    const el = $(prefix + 'PhotoPrev'); if (!el) return;
+    el.innerHTML = url ? `<img alt="" src="${escapeHtml(url)}">` : '👤';
+}
+function squareFrom(src, w, h) {
+    const side = Math.min(w, h), c = document.createElement('canvas'); c.width = c.height = 360;
+    c.getContext('2d').drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 360, 360);
+    return c.toDataURL('image/jpeg', 0.85);
+}
+function fileToSquare(file) {
+    return new Promise((res, rej) => {
+        const img = new Image(), u = URL.createObjectURL(file);
+        img.onload = () => { try { res(squareFrom(img, img.naturalWidth, img.naturalHeight)); } catch (e) { rej(e); } URL.revokeObjectURL(u); };
+        img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('That file is not a readable image.')); };
+        img.src = u;
+    });
+}
+async function pickStaffPhoto(prefix, input) {
+    const f = input.files && input.files[0]; input.value = ''; if (!f) return;
+    try { const d = await fileToSquare(f); _photoDraft[prefix] = d; setPhotoPrev(prefix, d); }
+    catch (e) { showGlobalStatus(e.message || String(e), 'error'); }
+}
+function clearStaffPhoto(prefix) { _photoDraft[prefix] = ''; setPhotoPrev(prefix, ''); }
+async function savePhoto(row, dataUrl) {
+    const k = pickKey(PHOTO_KEYS, Object.keys(row)) || 'photo';
+    const { error } = await _supabase.from('staff').update({ [k]: dataUrl || null }).eq('id', row.id);
+    if (error) { showGlobalStatus('Photo not saved: ' + error.message + ' - in Supabase run: alter table staff add column photo text;', 'error'); return false; }
+    return true;
+}
+async function snapStaffPhoto() {
+    const s = _enrollId, st = $('enrollStatus'), v = $('enrollVideo');
+    if (!s || !_faceStream || !v.videoWidth) { st.textContent = 'Camera is not ready yet.'; return; }
+    const ok = await savePhoto(s, squareFrom(v, v.videoWidth, v.videoHeight));
+    st.textContent = ok ? '✅ Staff photo saved.' : 'Could not save the photo (see message above).';
+    if (ok) await loadStaff();
+}
+function addStaff() { _photoDraft.add = null; setPhotoPrev('add', ''); ['Code','Name','Role','Dept','Joined','Rate'].forEach(k => $('addStaff' + k).value = ''); $('addStaffJoined').value = new Date().toISOString().slice(0, 10); $('addStaffModal').classList.add('show'); }
 function closeAddModal() { $('addStaffModal').classList.remove('show'); }
 async function saveNewStaff() {
     if (!$('addStaffName').value.trim()) { showGlobalStatus('Enter the staff name.', 'error'); return; }
@@ -2833,6 +2904,7 @@ async function saveNewStaff() {
         const { data, error } = await _supabase.from('staff').insert(rec).select();
         if (error) throw error;
         const row = data && data[0], rate = Number($('addStaffRate').value || 0);
+        if (row && _photoDraft.add) await savePhoto(row, _photoDraft.add);
         if (row && rate) await addRateHistory(sidOf(row), rate, $('addStaffJoined').value || new Date().toISOString().slice(0, 10));
         closeAddModal(); showGlobalStatus('Staff added.', 'info'); await loadStaff(); loadAttendance(); loadSalaryData();
     } catch (e) { showGlobalStatus(staffErr('add staff', e), 'error'); }
@@ -2845,6 +2917,7 @@ function openEditStaff(id) {
     $('editStaffRole').value = sf(s, 'role'); $('editStaffDept').value = sf(s, 'dept');
     $('editStaffJoined').value = String(sf(s, 'joined')).slice(0, 10);
     $('editStaffRate').value = rateOf(s) || ''; $('editStaffRateFrom').value = new Date().toISOString().slice(0, 10);
+    _photoDraft.edit = null; setPhotoPrev('edit', photoOf(s));
     $('editStaffModal').classList.add('show');
 }
 function closeEditModal() { $('editStaffModal').classList.remove('show'); }
@@ -2855,6 +2928,7 @@ async function saveStaffEdit() {
         const { error } = await _supabase.from('staff').update(rec).eq('id', s.id);
         if (error) throw error;
         if (newRate !== oldRate) await addRateHistory(sidOf(s), newRate, $('editStaffRateFrom').value || new Date().toISOString().slice(0, 10));
+        if (_photoDraft.edit !== null) await savePhoto(s, _photoDraft.edit);
         closeEditModal(); showGlobalStatus('Staff updated.', 'info'); await loadStaff(); loadAttendance(); loadSalaryData();
     } catch (e) { showGlobalStatus(staffErr('update staff', e), 'error'); }
 }
@@ -3066,6 +3140,77 @@ function closePrintView() {
     if (o) { o.remove(); const p = window._pvPrevOverflow || ['', '']; document.documentElement.style.overflow = p[0]; document.body.style.overflow = p[1]; }
     document.removeEventListener('keydown', pvEsc);
 }
+function printStaffIdCard(id) {
+    const s = findStaff(id); if (!s) return;
+    const keys = Object.keys(s), g = list => { const k = pickKey(list, keys); return k && s[k] != null ? String(s[k]) : ''; };
+    const e = escapeHtml, name = (staffName(s) || '—').toUpperCase(), code = String(staffCode(s)), role = String(sf(s, 'role') || 'Staff');
+    const photo = g(['photo','photo_url','image','image_url','avatar','avatar_url','picture','profile_photo','profile_image']);
+    const fmtD = v => { v = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('-') : v; };
+    const dob = fmtD(g(['dob','date_of_birth','birth_date','birthdate','birthday'])), joined = fmtD(sf(s, 'joined'));
+    const blood = g(['blood_group','blood','bloodgroup']), dept = String(sf(s, 'dept') || '');
+    const co = ($('companyName').value || 'Company').trim().toUpperCase();
+    const addr = ($('companyAddress').value || '').split(/[\r\n]+/).map(x => x.trim().replace(/,+$/, '')).filter(Boolean).join(', ');
+    const mail = $('companyEmail').value || '', tel = $('companyPhone').value || '';
+    const initials = name.split(/\s+/).map(x => x[0]).slice(0, 2).join('') || '?';
+    const hasPhoto = /^(https?:|data:image)/i.test(photo);
+    const cell = (k, v) => v ? `<div class="c"><span>${k}</span><b>${e(v)}</b></div>` : '';
+    const qrText = `ID:${code};NAME:${name};CO:${co}`;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>ID Card</title><style>
+      @page{size:A4;margin:12mm}
+      *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      html,body{margin:0;overflow-x:hidden}
+      body{font-family:'Segoe UI',Arial,sans-serif;background:#e2e8f0;padding:18px 0;display:flex;justify-content:center}
+      .zoom{zoom:2.6}
+      .sheet{display:flex;gap:8mm;align-items:flex-start}
+      .lbl{text-align:center;font-size:4pt;color:#64748b;margin-top:1.2mm;letter-spacing:.3mm}
+      .card{width:54mm;height:86mm;border-radius:3.2mm;position:relative;overflow:hidden;background:#fff;color:#0f2a4a;box-shadow:0 .3mm 1.6mm rgba(15,42,74,.28);border:.2mm solid #d6dde8}
+      .wave{position:absolute;left:0;top:0;width:54mm;height:36mm}
+      .slot{position:absolute;top:2.8mm;left:20.5mm;width:13mm;height:2.4mm;border-radius:1.2mm;background:#e2e8f0;border:.2mm solid rgba(255,255,255,.55);box-shadow:inset 0 .2mm .4mm rgba(0,0,0,.35)}
+      .co{position:absolute;top:7.2mm;left:4mm;right:4mm;text-align:center;color:#fff}
+      .co h1{margin:0;font-size:${co.length > 22 ? 6 : co.length > 14 ? 7 : 8.5}pt;font-weight:800;letter-spacing:.25mm;line-height:1.15}
+      .co p{margin:1mm 0 0;font-size:4.2pt;letter-spacing:.55mm;color:#f2c94c;font-weight:700}
+      .photo{position:absolute;top:17.5mm;left:14mm;width:26mm;height:26mm;border-radius:50%;background:#fff;padding:.9mm;box-shadow:0 .4mm 1.6mm rgba(15,42,74,.4),0 0 0 .5mm #f2c94c}
+      .photo div{width:100%;height:100%;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#1e4a86,#0f2a4a);color:#f2c94c;font-weight:800;font-size:18pt;display:flex;align-items:center;justify-content:center}
+      .photo img{width:100%;height:100%;object-fit:cover}
+      .nm{position:absolute;top:46mm;left:2.5mm;right:2.5mm;text-align:center}
+      .nm h2{margin:0;font-size:${name.length > 22 ? 7 : name.length > 16 ? 8 : 9.5}pt;font-weight:800;color:#0f2a4a;letter-spacing:.1mm;line-height:1.15}
+      .pill{display:inline-block;margin-top:1.6mm;padding:.8mm 3.2mm;border-radius:5mm;background:linear-gradient(90deg,#c8941f,#f2c94c);color:#0f2a4a;font-size:6pt;font-weight:800;letter-spacing:.2mm}
+      .grid{position:absolute;top:62mm;left:5mm;right:5mm;display:grid;grid-template-columns:1fr 1fr;gap:2mm 3mm;border-top:.2mm solid #e2e8f0;padding-top:2.4mm}
+      .c span{display:block;font-size:4.2pt;color:#7a8aa3;letter-spacing:.3mm;font-weight:700;margin-bottom:.3mm}
+      .c b{display:block;font-size:6.6pt;color:#0f2a4a;font-weight:700;word-break:break-word}
+      .foot{position:absolute;left:0;right:0;bottom:0;height:3.2mm;background:linear-gradient(90deg,#0f2a4a,#1e4a86 60%,#f2c94c)}
+      .bk-top{position:absolute;left:0;top:0;right:0;height:17mm;background:linear-gradient(135deg,#0f2a4a,#1e4a86);color:#fff;text-align:center;padding-top:6mm;border-bottom:1mm solid #f2c94c}
+      .bk-top h1{margin:0;font-size:${co.length > 22 ? 6 : co.length > 14 ? 7 : 8}pt;font-weight:800;letter-spacing:.25mm;padding:0 3mm;line-height:1.15}
+      .qrbox{position:absolute;top:22mm;left:14mm;width:26mm;height:26mm;background:#fff;border:.25mm solid #d6dde8;border-radius:2mm;padding:1.6mm;display:flex;align-items:center;justify-content:center}
+      .qrbox img,.qrbox canvas{width:100%!important;height:100%!important;display:block}
+      .scan{position:absolute;top:49.2mm;left:0;right:0;text-align:center;font-size:4.2pt;letter-spacing:.5mm;color:#7a8aa3;font-weight:700}
+      .ret{position:absolute;top:54mm;left:4mm;right:4mm;text-align:center;font-size:4.5pt;line-height:1.5;color:#475569}
+      .ret em{display:block;color:#7a8aa3;margin-bottom:.8mm}.ret b{display:block;color:#0f2a4a;font-size:5.6pt;margin-top:.5mm}
+      .sig{position:absolute;bottom:7.5mm;left:15mm;right:15mm;border-top:.25mm solid #64748b;text-align:center;font-size:4.2pt;color:#64748b;padding-top:.8mm;letter-spacing:.2mm}
+      @media print{body{background:#fff;padding:0;display:block}.zoom{zoom:1!important}.lbl{display:none}}
+    </style></head><body><div class="zoom"><div class="sheet">
+      <div><div class="card">
+        <svg class="wave" viewBox="0 0 54 36" preserveAspectRatio="none"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f2a4a"/><stop offset="1" stop-color="#1e4a86"/></linearGradient></defs>
+          <path d="M0 0H54V28Q27 41 0 28Z" fill="#f2c94c"/><path d="M0 0H54V25Q27 38 0 25Z" fill="url(#g1)"/>
+          <circle cx="6" cy="6" r="14" fill="#fff" opacity=".05"/><circle cx="52" cy="22" r="12" fill="#fff" opacity=".05"/></svg>
+        <div class="slot"></div>
+        <div class="co"><h1>${e(co)}</h1><p>STAFF IDENTITY CARD</p></div>
+        <div class="photo"><div>${hasPhoto ? `<img src="${e(photo)}" alt="">` : e(initials)}</div></div>
+        <div class="nm"><h2>${e(name)}</h2><span class="pill">${e(role.toUpperCase())}</span></div>
+        <div class="grid">${cell('ID NO', code)}${cell('BLOOD GROUP', blood)}${cell('DATE OF BIRTH', dob)}${cell(dept ? 'DEPARTMENT' : 'JOINED', dept || joined)}</div>
+        <div class="foot"></div></div><div class="lbl">FRONT</div></div>
+      <div><div class="card">
+        <div class="bk-top"><h1>${e(co)}</h1></div>
+        <div class="qrbox" id="qr"></div><div class="scan">SCAN TO VERIFY</div>
+        <div class="ret"><em>If found, please return to</em>${addr ? e(addr) : ''}${tel ? `<b>${e(tel)}</b>` : ''}${mail ? `<b>${e(mail)}</b>` : ''}</div>
+        <div class="sig">Authorised Signatory</div><div class="foot"></div></div><div class="lbl">BACK</div></div>
+    </div></div>
+    <script>function fit(){var z=Math.min((innerWidth-24)/440,(innerHeight-24)/340);document.querySelector('.zoom').style.zoom=Math.max(1,Math.min(z,4))}fit();addEventListener('resize',fit);<\/script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script>
+    <script>try{new QRCode(document.getElementById('qr'),{text:${JSON.stringify(qrText)},width:256,height:256,colorDark:'#0f2a4a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}catch(x){document.getElementById('qr').style.display='none'}<\/script>
+    </body></html>`;
+    showPrintView('Staff ID Card - ' + name, html);
+}
 function printStaffProfile(id) {
     const s = findStaff(id); if (!s) return;
     const joined = String(sf(s, 'joined')).slice(0, 10), exp = calculateExperience(joined), name = staffName(s) || '—';
@@ -3148,10 +3293,10 @@ async function startFaceCapture() {
         st.textContent = 'Loading face models…'; await loadFaceLib();
         const M = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
         await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(M), faceapi.nets.faceLandmark68Net.loadFromUri(M), faceapi.nets.faceRecognitionNet.loadFromUri(M)]);
-        const samples = [];
+        const samples = []; let snap = null; const v0 = $('enrollVideo');
         for (let tries = 0; samples.length < 5 && tries < 40; tries++) {
             const d = await faceapi.detectSingleFace($('enrollVideo'), new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
-            if (d) { samples.push(Array.from(d.descriptor)); $('enrollBar').style.width = samples.length * 20 + '%'; st.textContent = `Captured ${samples.length} of 5…`; }
+            if (d) { if (!snap && v0.videoWidth) snap = squareFrom(v0, v0.videoWidth, v0.videoHeight); samples.push(Array.from(d.descriptor)); $('enrollBar').style.width = samples.length * 20 + '%'; st.textContent = `Captured ${samples.length} of 5…`; }
             else st.textContent = 'No face found — look at the camera.';
             await new Promise(r => setTimeout(r, 600));
         }
@@ -3159,7 +3304,9 @@ async function startFaceCapture() {
         await _supabase.from('staff_face_descriptors').delete().eq('staff_id', sidOf(s));
         const { error } = await _supabase.from('staff_face_descriptors').insert(samples.map(d => ({ staff_id: sidOf(s), descriptor: d })));
         if (error) throw error;
-        st.textContent = '✅ Face saved.'; await loadStaff();
+        st.textContent = '✅ Face saved.';
+        if ($('enrollPhotoChk').checked && snap && await savePhoto(s, snap)) st.textContent = '✅ Face saved and staff photo updated.';
+        await loadStaff();
         $('enrollRemoveBtn').style.display = '';
     } catch (e) { st.textContent = 'Error: ' + (e.message || e); }
     finally { btn.disabled = false; }
