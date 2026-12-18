@@ -9,6 +9,9 @@
 <meta http-equiv="Expires" content="0">
 <title>KCST Staff Pro · Salary Collection</title>
 
+<link rel="preconnect" href="https://rrtpnknbrrcwzmlqeyha.supabase.co" crossorigin>
+<link rel="dns-prefetch" href="https://rrtpnknbrrcwzmlqeyha.supabase.co">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
 <style>
@@ -1862,6 +1865,21 @@ const SUPABASE_KEY = 'sb_publishable_S8YKuWueI4Bs3IKXaYSNzg_pH5wCyYC';
 const { createClient } = supabase;
 const _supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+/* ---- FAST LOAD HELPERS ----
+   pre(name, fn): uses a query that was already started at login (so it ran in parallel), else runs fn().
+   firstTable(): remembers which table name worked (localStorage) and probes unknown names in parallel. */
+const _pre = {};
+function pre(name, fn) { const p = _pre[name]; if (p) { delete _pre[name]; return p; } return Promise.resolve(fn()); }
+function startPre(name, fn) { _pre[name] = Promise.resolve(fn()); _pre[name].catch(() => {}); }
+async function firstTable(names, key) {
+    let c = null; try { c = localStorage.getItem(key); } catch (e) {}
+    if (c) { try { const r = await _supabase.from(c).select('*'); if (!r.error) return { t: c, r }; } catch (e) {} }
+    const rs = await Promise.all(names.map(t => Promise.resolve(_supabase.from(t).select('*')).then(r => ({ t, r }), () => ({ t, r: { error: 1 } }))));
+    const hit = rs.find(x => !x.r.error);
+    if (hit) { try { localStorage.setItem(key, hit.t); } catch (e) {} }
+    return hit || null;
+}
+
 /* ================================================================
    GLOBAL HELPERS
    ================================================================ */
@@ -1935,7 +1953,7 @@ let adjustmentsTableWarned = false;
 
 async function fetchAdjustments(months, staffId) {
     try {
-        let q = _supabase.from('salary_adjustments').select('*').in('salary_month', months);
+        let q = _supabase.from('salary_adjustments').select('*'); if (months && months.length) q = q.in('salary_month', months);
         if (staffId) q = q.eq('staff_id', staffId);
         const { data, error } = await q.order('created_at', { ascending: true });
         if (error) throw error;
@@ -2308,8 +2326,12 @@ function setLoggedIn(user) {
     $('loginScreen').style.display = 'none';
     const email = user && user.email ? user.email : '—';
     $('dropdownAdminEmail').textContent = email;
+    startPre('staff', () => _supabase.from('staff').select('*').order('id'));
+    startPre('face', () => _supabase.from('staff_face_descriptors').select('staff_id'));
+    startPre('att', () => _supabase.from('attendance').select('*'));
     loadCompany();
-    loadSalaryDay().then(() => loadStaff()).then(loadAttendance).then(loadSalaryData);
+    window._dayP = loadSalaryDay();
+    loadStaff(); loadAttendance(); loadSalaryData();
 }
 
 async function doAdminLogin() {
@@ -2353,13 +2375,18 @@ function toggleDarkMode(el) {
     try { localStorage.setItem('staffpro_dark_mode', on ? '1' : '0'); } catch (e) {}
 }
 
-async function loadStaff() {
+let _staffP = null;
+function loadStaff() { return _staffP || (_staffP = _loadStaff().finally(() => { _staffP = null; })); }
+async function _loadStaff() {
     const body = $('staffTableBody');
     try {
-        const { data, error } = await _supabase.from('staff').select('*').order('id');
+        const [{ data, error }, fr] = await Promise.all([
+            pre('staff', () => _supabase.from('staff').select('*').order('id')),
+            pre('face', () => _supabase.from('staff_face_descriptors').select('staff_id')).catch(() => ({}))
+        ]);
         if (error) throw error;
         _staffCache = data || [];
-        await loadFaceIds();
+        _faceIds = new Set(((fr && fr.data) || []).map(x => String(x.staff_id)));
         $('dashTotalStaff').textContent = _staffCache.length;
         body.innerHTML = _staffCache.map(s => {
             const joined = String(sf(s, 'joined')).slice(0, 10);
@@ -2411,7 +2438,7 @@ function attHours(r) {
     return a != null && b != null && b > a ? (b - a) / 60 : null;
 }
 async function fetchAttendance() {
-    const { data, error } = await _supabase.from('attendance').select('*');
+    const { data, error } = await pre('att', () => _supabase.from('attendance').select('*'));
     if (error) throw error;
     const rows = data || [];
     if (rows.length) _attKeys = Object.keys(rows[0]);
@@ -2631,10 +2658,10 @@ async function confirmDeleteAttendance() {
 const money = n => formatCurrency(Math.round(Number(n || 0) * 100) / 100);
 let _collTable = null, _collRows = [], _adjRows = [], _salMonth = '', _salCalc = {};
 async function loadCollections() {
-    const names = _collTable ? [_collTable] : ['salary_collections','salary_collection','salary_payments','salary_paid','salary_transactions','staff_salary_payments','collections'];
-    for (const t of names) {
-        const r = await _supabase.from(t).select('*');
-        if (r.error) continue;
+    const names = ['salary_collections','salary_collection','salary_payments','salary_paid','salary_transactions','staff_salary_payments','collections'];
+    const hit = _collTable ? { t: _collTable, r: await _supabase.from(_collTable).select('*') } : await firstTable(names, 'staffpro_coll_table');
+    if (hit && !hit.r.error) {
+        const t = hit.t, r = hit.r;
         _collTable = t;
         return (r.data || []).map(c => {
             const k = Object.keys(c);
@@ -2654,10 +2681,10 @@ async function loadSalaryData() {
     body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">Loading…</td></tr>';
     try {
         if (!_staffCache.length) await loadStaff();
-        const [att, hist] = await Promise.all([fetchAttendance(), loadRateHistory()]);
+        const [att, hist, adj, col] = await Promise.all([fetchAttendance(), loadRateHistory(), fetchAdjustments(null, null), loadCollections()]);
+        if (window._dayP) { try { await window._dayP; } catch (e) {} }
         const months = [...new Set(att.map(r => r._date.slice(0, 7)).filter(m => m && m <= month).concat(month))].sort();
-        const adj = await fetchAdjustments(months, null);
-        const col = await loadCollections(); _collRows = col; _adjRows = adj; _salMonth = month;
+        _collRows = col; _adjRows = adj; _salMonth = month;
         const T = { pay:0, base:0, got:0, out:0, prev:0, inc:0, ded:0 };
         body.innerHTML = _staffCache.map(s => {
             const rate = rateOf(s);
@@ -2712,9 +2739,9 @@ function companyKvMap(rows, kk) {
     return map;
 }
 async function loadCompany() {
-    for (const t of ['company_info','company','companies','company_settings','company_details']) {
-        const r = await _supabase.from(t).select('*');
-        if (r.error) continue;
+    const hit = await firstTable(['company_info','company','companies','company_settings','company_details'], 'staffpro_company_table');
+    if (hit) {
+        const t = hit.t, r = hit.r;
         const rows = r.data || [], row = rows[0] || null;
         const kk = row && pickKey(['key','setting_key','field','setting','label'], Object.keys(row)), vk = row && pickKey(['value','setting_value','val'], Object.keys(row));
         _company = { table: t, row, rows, kv: !!(kk && vk), kk, vk };
