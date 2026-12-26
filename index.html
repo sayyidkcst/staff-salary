@@ -2326,6 +2326,7 @@ function setLoggedIn(user) {
     $('loginScreen').style.display = 'none';
     const email = user && user.email ? user.email : '—';
     $('dropdownAdminEmail').textContent = email;
+    try { _salaryDay = parseInt(localStorage.getItem('staffpro_salary_day'), 10) || 0; renderSalaryCountdown(_salaryDay); } catch (e) {}
     startPre('staff', () => _supabase.from('staff').select('*').order('id'));
     startPre('face', () => _supabase.from('staff_face_descriptors').select('staff_id'));
     startPre('att', () => _supabase.from('attendance').select('*'));
@@ -2364,6 +2365,7 @@ function toggleProfileDropdown(e) { e.stopPropagation(); $('profileDropdown').cl
 function dropdownLogout() { $('profileDropdown').classList.remove('show'); $('logoutModal').classList.add('show'); }
 function closeLogoutModal() { $('logoutModal').classList.remove('show'); }
 async function confirmLogout() {
+    try { localStorage.removeItem(SAL_CK); } catch (e) {}
     try { await _supabase.auth.signOut(); } catch (e) {}
     location.reload();
 }
@@ -2375,7 +2377,7 @@ function toggleDarkMode(el) {
     try { localStorage.setItem('staffpro_dark_mode', on ? '1' : '0'); } catch (e) {}
 }
 
-let _staffP = null;
+let _staffP = null, _staffFresh = false;
 function loadStaff() { return _staffP || (_staffP = _loadStaff().finally(() => { _staffP = null; })); }
 async function _loadStaff() {
     const body = $('staffTableBody');
@@ -2385,7 +2387,7 @@ async function _loadStaff() {
             pre('face', () => _supabase.from('staff_face_descriptors').select('staff_id')).catch(() => ({}))
         ]);
         if (error) throw error;
-        _staffCache = data || [];
+        _staffCache = data || []; _staffFresh = true;
         _faceIds = new Set(((fr && fr.data) || []).map(x => String(x.staff_id)));
         $('dashTotalStaff').textContent = _staffCache.length;
         body.innerHTML = _staffCache.map(s => {
@@ -2675,42 +2677,61 @@ async function loadCollections() {
     showGlobalStatus('Salary collection table not found (tried salary_collections, salary_payments, …). Tell me the real table name.', 'error');
     return [];
 }
+const SAL_CK = 'staffpro_salary_cache_v1';
+function salCacheLoad() { try { return JSON.parse(localStorage.getItem(SAL_CK) || 'null'); } catch (e) { return null; } }
+function salCacheSave(o) { try { localStorage.setItem(SAL_CK, JSON.stringify(o)); } catch (e) {} }
+function paintSalary(month, body, att, hist, adj, col) {
+    const months = [...new Set(att.map(r => r._date.slice(0, 7)).filter(m => m && m <= month).concat(month))].sort();
+    _collRows = col; _adjRows = adj; _salMonth = month;
+    const T = { pay:0, base:0, got:0, out:0, prev:0, inc:0, ded:0 };
+    body.innerHTML = _staffCache.map(s => {
+        const rate = rateOf(s);
+        let prevDue = 0, payable = 0, collected = 0, inc = 0, ded = 0, base = 0; const det = [];
+        months.forEach(m => {
+            const recs = att.filter(r => sameId(r.staff_id, sidOf(s)) && r._date.startsWith(m)).map(r => ({ status: r.status, date: r._date }));
+            const ad = sumAdjustments(adj, sidOf(s), m);
+            const earned = sumPayable(hist, sidOf(s), recs, rate);
+            const net = netPayable(earned, ad.income, ad.deduction);
+            const got = col.filter(c => sameId(c.staff_id, sidOf(s)) && c._month === m).reduce((t, c) => t + c._amt, 0);
+            det.push({ m, net, got });
+            if (m < month) prevDue += net - got; else { payable = net; base = earned; collected = got; inc = ad.income; ded = ad.deduction; }
+        });
+        const balance = prevDue + payable - collected;
+        _salCalc[String(s.id)] = { s, det, prevDue, payable, base, collected, balance, inc, ded };
+        T.pay += payable; T.base += base; T.got += collected; T.out += balance; T.prev += prevDue; T.inc += inc; T.ded += ded;
+        return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${money(base)}</td><td>${money(prevDue)}</td><td>${money(collected)}</td><td>${money(balance)}</td><td><div class="act-row">${actBtn('','💰','Collect salary',`openCollect('${s.id}')`)}${actBtn('','➕➖','Add income / deduction',`openAdjust('${s.id}')`)}${actBtn('','📋','Salary history',`openHistory('${s.id}')`)}</div></td></tr>`;
+    }).join('') || '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No staff.</td></tr>';
+    if (!T.pay && att.length && _staffCache.length) {
+        const s0 = _staffCache[0];
+        showGlobalStatus(`Payable is 0. Staff columns: ${Object.keys(s0).join(', ')}. Rate found: ${rateOf(s0)}. Attendance links via staff.${_linkKey}. Statuses seen: ${[...new Set(att.map(r => r.status))].slice(0, 5).join(', ')}`, 'error');
+    }
+    $('salaryTotalPayable').textContent = money(T.base); $('salaryTotalCollected').textContent = money(T.got);
+    $('salaryTotalOutstanding').textContent = money(T.out); $('salaryCarriedForward').textContent = money(T.prev);
+    $('salaryTotalIncome').textContent = money(T.inc); $('salaryTotalDeduction').textContent = money(T.ded);
+    $('salaryStatusPill').textContent = monthLabel(month) + ' · settles ' + getSettlementDate(month);
+}
 async function loadSalaryData() {
     const month = $('salaryMonth').value, body = $('salaryTableBody');
     if (!month) return;
-    body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">Loading…</td></tr>';
+    // 1) instant: draw the last saved data right away (stale-while-revalidate)
+    let painted = false;
+    const c = salCacheLoad();
+    if (c && c.staff && c.staff.length && c.att) {
+        try {
+            if (!_staffCache.length) _staffCache = c.staff;
+            if (c.linkKey) _linkKey = c.linkKey;
+            paintSalary(month, body, c.att, c.hist || {}, c.adj || [], c.col || []);
+            painted = true;
+        } catch (e) { painted = false; }
+    }
+    if (!painted) body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">Loading…</td></tr>';
+    // 2) fresh data from the database, then redraw and save for next time
     try {
-        if (!_staffCache.length) await loadStaff();
+        if (!_staffCache.length || !_staffFresh) await loadStaff();
         const [att, hist, adj, col] = await Promise.all([fetchAttendance(), loadRateHistory(), fetchAdjustments(null, null), loadCollections()]);
         if (window._dayP) { try { await window._dayP; } catch (e) {} }
-        const months = [...new Set(att.map(r => r._date.slice(0, 7)).filter(m => m && m <= month).concat(month))].sort();
-        _collRows = col; _adjRows = adj; _salMonth = month;
-        const T = { pay:0, base:0, got:0, out:0, prev:0, inc:0, ded:0 };
-        body.innerHTML = _staffCache.map(s => {
-            const rate = rateOf(s);
-            let prevDue = 0, payable = 0, collected = 0, inc = 0, ded = 0, base = 0; const det = [];
-            months.forEach(m => {
-                const recs = att.filter(r => sameId(r.staff_id, sidOf(s)) && r._date.startsWith(m)).map(r => ({ status: r.status, date: r._date }));
-                const ad = sumAdjustments(adj, sidOf(s), m);
-                const earned = sumPayable(hist, sidOf(s), recs, rate);
-                const net = netPayable(earned, ad.income, ad.deduction);
-                const got = col.filter(c => sameId(c.staff_id, sidOf(s)) && c._month === m).reduce((t, c) => t + c._amt, 0);
-                det.push({ m, net, got });
-                if (m < month) prevDue += net - got; else { payable = net; base = earned; collected = got; inc = ad.income; ded = ad.deduction; }
-            });
-            const balance = prevDue + payable - collected;
-            _salCalc[String(s.id)] = { s, det, prevDue, payable, base, collected, balance, inc, ded };
-            T.pay += payable; T.base += base; T.got += collected; T.out += balance; T.prev += prevDue; T.inc += inc; T.ded += ded;
-            return `<tr><td>${escapeHtml(staffCode(s))}</td><td>${escapeHtml(staffName(s))}</td><td>${money(base)}</td><td>${money(prevDue)}</td><td>${money(collected)}</td><td>${money(balance)}</td><td><div class="act-row">${actBtn('','💰','Collect salary',`openCollect('${s.id}')`)}${actBtn('','➕➖','Add income / deduction',`openAdjust('${s.id}')`)}${actBtn('','📋','Salary history',`openHistory('${s.id}')`)}</div></td></tr>`;
-        }).join('') || '<tr><td colspan="7" style="text-align:center;color:#94a3b8;">No staff.</td></tr>';
-        if (!T.pay && att.length && _staffCache.length) {
-            const s0 = _staffCache[0];
-            showGlobalStatus(`Payable is 0. Staff columns: ${Object.keys(s0).join(', ')}. Rate found: ${rateOf(s0)}. Attendance links via staff.${_linkKey}. Statuses seen: ${[...new Set(att.map(r => r.status))].slice(0, 5).join(', ')}`, 'error');
-        }
-        $('salaryTotalPayable').textContent = money(T.base); $('salaryTotalCollected').textContent = money(T.got);
-        $('salaryTotalOutstanding').textContent = money(T.out); $('salaryCarriedForward').textContent = money(T.prev);
-        $('salaryTotalIncome').textContent = money(T.inc); $('salaryTotalDeduction').textContent = money(T.ded);
-        $('salaryStatusPill').textContent = monthLabel(month) + ' · settles ' + getSettlementDate(month);
+        paintSalary(month, body, att, hist, adj, col);
+        salCacheSave({ staff: _staffCache, att, hist, adj, col, linkKey: _linkKey });
     } catch (e) {
         body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#dc2626;">Could not load salary: ' + escapeHtml(e.message || String(e)) + '</td></tr>';
     }
@@ -2803,6 +2824,7 @@ async function loadSalaryDay() {
         const kv = _settingRows.find(x => (x.key || x.setting_key || x.name) === 'salary_day');
         const v = kv ? (kv.value ?? kv.setting_value) : (_settingRows[0] && _settingRows[0].salary_day);
         _salaryDay = parseInt(v, 10) || 0;
+        if (_salaryDay) { try { localStorage.setItem('staffpro_salary_day', String(_salaryDay)); } catch (e) {} }
     } catch (e) { _salaryDay = 0; }
     if (!_salaryDay) { try { _salaryDay = parseInt(localStorage.getItem('staffpro_salary_day'), 10) || 0; } catch (e) {} }
     $('salaryDayInput').value = _salaryDay || '';
@@ -2922,19 +2944,39 @@ async function snapStaffPhoto() {
     st.textContent = ok ? '✅ Staff photo saved.' : 'Could not save the photo (see message above).';
     if (ok) await loadStaff();
 }
-function addStaff() { _photoDraft.add = null; setPhotoPrev('add', ''); ['Code','Name','Role','Dept','Joined','Rate'].forEach(k => $('addStaff' + k).value = ''); $('addStaffJoined').value = new Date().toISOString().slice(0, 10); $('addStaffModal').classList.add('show'); }
+function nextStaffCode() {
+    let pre = 'STF-', w = 3, max = 0;
+    _staffCache.forEach(s => { const m = String(sf(s, 'code')).match(/^(.*?)(\d+)$/); if (m) { const n = parseInt(m[2], 10); if (n >= max) { max = n; pre = m[1]; w = m[2].length; } } });
+    return pre + String(max + 1).padStart(w, '0');
+}
+function addStaffMsg(t) { let b = $('addStaffMsg'); if (!b) { b = document.createElement('div'); b.id = 'addStaffMsg'; b.style.cssText = 'margin:10px 0;padding:10px 12px;border-radius:8px;background:#fee2e2;color:#b91c1c;font-size:13px;font-weight:600;word-break:break-word;'; $('addStaffSaveBtn').parentNode.insertAdjacentElement('beforebegin', b); } b.textContent = t || ''; b.style.display = t ? 'block' : 'none'; }
+function addStaff() { _photoDraft.add = null; setPhotoPrev('add', ''); ['Code','Name','Role','Dept','Joined','Rate'].forEach(k => $('addStaff' + k).value = ''); $('addStaffCode').value = nextStaffCode(); addStaffMsg(''); $('addStaffJoined').value = new Date().toISOString().slice(0, 10); $('addStaffModal').classList.add('show'); }
 function closeAddModal() { $('addStaffModal').classList.remove('show'); }
 async function saveNewStaff() {
-    if (!$('addStaffName').value.trim()) { showGlobalStatus('Enter the staff name.', 'error'); return; }
-    const rec = staffRec('addStaff'), btn = $('addStaffSaveBtn'); btn.disabled = true;
+    if (!$('addStaffName').value.trim()) { addStaffMsg('Enter the staff name.'); return; }
+    const rec = staffRec('addStaff'), btn = $('addStaffSaveBtn'); btn.disabled = true; addStaffMsg('');
+    const codeKey = pickKey(SK.code, Object.keys(rec));
     try {
-        const { data, error } = await _supabase.from('staff').insert(rec).select();
+        let data = null, error = null;
+        for (let i = 0; i < 6; i++) {
+            ({ data, error } = await _supabase.from('staff').insert(rec).select());
+            if (!error) break;
+            const m = error.message || '';
+            const col = (m.match(/'([^']+)' column/) || m.match(/column "?([\w]+)"? (?:of relation|does not exist)/i) || [])[1];
+            if (col && col in rec) { delete rec[col]; continue; }                                   // column not in this table -> skip it
+            if (/duplicate key|unique/i.test(m) && codeKey && rec[codeKey]) { const n = nextStaffCode(); rec[codeKey] = rec[codeKey] === n ? n + '-1' : n; continue; }
+            if (/null value in column "id"|violates not-null constraint/i.test(m) && !('id' in rec) && /"id"/.test(m)) { rec.id = Math.max(0, ..._staffCache.map(x => Number(x.id) || 0)) + 1; continue; }
+            break;
+        }
         if (error) throw error;
         const row = data && data[0], rate = Number($('addStaffRate').value || 0);
         if (row && _photoDraft.add) await savePhoto(row, _photoDraft.add);
         if (row && rate) await addRateHistory(sidOf(row), rate, $('addStaffJoined').value || new Date().toISOString().slice(0, 10));
         closeAddModal(); showGlobalStatus('Staff added.', 'info'); await loadStaff(); loadAttendance(); loadSalaryData();
-    } catch (e) { showGlobalStatus(staffErr('add staff', e), 'error'); }
+    } catch (e) {
+        const m = e.message || String(e);
+        addStaffMsg(staffErr('add staff', e) + (/row-level security|permission denied/i.test(m) ? '  — In Supabase, add an INSERT policy on the staff table for authenticated users.' : ''));
+    }
     finally { btn.disabled = false; }
 }
 function openEditStaff(id) {
